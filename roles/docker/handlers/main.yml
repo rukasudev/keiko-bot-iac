@@ -1,0 +1,8 @@
+---
+- name: Say how to apply the new log limits
+  ansible.builtin.debug:
+    msg: >-
+      /etc/docker/daemon.json changed and Docker still runs with the old one. Restarting
+      Docker stops the bot and TeamSpeak for a moment, so do it by hand at a quiet time,
+      never during a deploy: `systemctl restart docker`. The limits apply to containers
+      created after it.

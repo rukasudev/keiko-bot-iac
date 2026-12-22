@@ -1,0 +1,21 @@
+---
+- name: Create the teamspeak stack directory
+  ansible.builtin.file:
+    path: "{{ teamspeak_stack_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Deploy the teamspeak compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ teamspeak_stack_dir }}/docker-compose.yml"
+    mode: "0644"
+  register: teamspeak_compose
+
+- name: Bring the teamspeak stack up
+  community.docker.docker_compose_v2:
+    project_src: "{{ teamspeak_stack_dir }}"
+    state: present
+    pull: missing
+    recreate: "{{ 'always' if teamspeak_compose.changed else 'auto' }}"
+  when: not ansible_check_mode

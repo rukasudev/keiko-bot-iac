@@ -1,0 +1,52 @@
+---
+# Copy to vault.yml beside this file, fill it in and encrypt it:
+#   ansible-vault encrypt inventory/group_vars/all/vault.yml
+# git ignores vault.yml even encrypted, because this repository is public: keep the
+# file and its password in your password manager. A value left as "..." counts as missing,
+# and each playbook asks only for the ones it uses.
+
+# site.yml and dns.yml, as "203.0.113.10"
+vps_ip: "..."
+# site.yml: the name the Actions runner registered with, as "srv000000"; its unit is
+# actions.runner.rukasudev-keiko-bot.<name>.service
+vps_name: "..."
+# site.yml: the user Ansible logs in with, and the folder of the Actions runner on the box
+vps_user: "..."
+github_runner_dir: "..."
+# site.yml: the versions the box runs, as "1.2.3". Changing one is a deliberate upgrade
+prometheus_version: "..."
+node_exporter_version: "..."
+# site.yml: where Let's Encrypt writes when the certificate is about to expire
+certbot_email: "..."
+
+# site.yml: basic auth of https://api.keikobot.com/metrics. The Grafana Cloud scrape job
+# sends the same user and password. The salt is 16 characters of [./a-zA-Z0-9].
+metrics_basic_auth_user: "..."
+metrics_basic_auth_password: "..."
+metrics_basic_auth_salt: "..."
+
+# r2.yml and dns.yml: one API token with "Workers R2 Storage: Edit" on the account and
+# "DNS: Edit" on the keikobot.com zone. The bot never uses it.
+cloudflare_account_id: "..."
+cloudflare_api_token: "..."
+
+# grafana.yml: the token of a service account with the Admin role
+grafana_token: "..."
+
+# ssm-write.yml: the values of the parameters to create, by name. Leave out the ones that
+# are already in SSM; ssm_parameters in main.yml lists every name the bot reads.
+ssm_values:
+  /keiko/loki/url: "..."
+  /keiko/loki/user: "..."
+  /keiko/loki/token: "..."
+  /keiko/r2/endpoint: "https://{{ cloudflare_account_id }}.r2.cloudflarestorage.com"
+  /keiko/r2/bucket: "keiko-prod"
+  /keiko/r2/access_key_id: "..."
+  /keiko/r2/secret_access_key: "..."
+  # openssl rand -hex 32; YouTube's hub refuses 200 bytes or more
+  /keiko/youtube/hub_secret: "..."
+  /keiko/kick/client_id: "..."
+  /keiko/kick/client_secret: "..."
+  # the age1... line of age-keygen; key.txt itself never comes here
+  /keiko/backup/age_public_key: "..."
+  /keiko/heartbeat/url: "..."

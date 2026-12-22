@@ -1,0 +1,19 @@
+services:
+  teamspeak:
+    image: teamspeaksystems/teamspeak6-server:latest
+    container_name: teamspeak6
+    restart: unless-stopped
+    environment:
+      TSSERVER_LICENSE_ACCEPTED: accept
+      TSSERVER_QUERY_HTTP_ENABLED: 1
+    ports:
+      - "{{ teamspeak_voice_port }}:9987/udp"
+      - "{{ teamspeak_filetransfer_port }}:30033/tcp"
+      - "127.0.0.1:{{ teamspeak_query_port }}:10080/tcp"
+    volumes:
+      - teamspeak-data:/var/tsserver/
+
+volumes:
+  teamspeak-data:
+    name: teamspeak_teamspeak-data
+    external: true

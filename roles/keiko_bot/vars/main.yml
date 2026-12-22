@@ -1,0 +1,3 @@
+---
+bot_host: "{{ bot.container.HostConfig }}"
+bot_version: "{{ bot.container.Config.Env | select('match', 'APP_VERSION=') | first | default('') }}"

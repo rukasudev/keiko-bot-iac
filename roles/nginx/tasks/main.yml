@@ -1,0 +1,85 @@
+---
+- name: Install nginx and certbot
+  ansible.builtin.dnf:
+    name:
+      - nginx
+      - certbot
+      - python3-certbot-nginx
+    state: present
+
+- name: Ensure nginx is running
+  ansible.builtin.systemd:
+    name: nginx
+    state: started
+    enabled: true
+
+- name: Check whether the certificate already exists
+  ansible.builtin.stat:
+    path: /etc/letsencrypt/live/{{ api_domain }}/fullchain.pem
+  register: api_cert
+
+- name: Issue the certificate on first run
+  ansible.builtin.command:
+    cmd: >-
+      certbot certonly --nginx
+      -d {{ api_domain }}
+      --non-interactive --agree-tos
+      -m {{ certbot_email }}
+  when: not api_cert.stat.exists
+  changed_when: true
+
+# nginx reads this file on every request, so it needs no reload. It also computes the hash
+# on every request: Ansible's 656000 rounds would hold the only worker each time.
+- name: Write the password file of the metrics endpoint
+  ansible.builtin.copy:
+    content: "{{ metrics_basic_auth_user }}:{{ metrics_basic_auth_password | password_hash('sha512', metrics_basic_auth_salt, rounds=5000) }}\n"
+    dest: "{{ nginx_metrics_htpasswd }}"
+    owner: root
+    group: nginx
+    mode: "0640"
+  no_log: true
+
+- name: Replace the api vhost, unless nginx refuses it
+  block:
+    - name: Write the api vhost
+      ansible.builtin.template:
+        src: api.conf.j2
+        dest: "{{ nginx_vhost }}"
+        mode: "0644"
+        backup: true
+      register: vhost
+      notify: Reload nginx
+
+    - name: Ask nginx to check its whole configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+  rescue:
+    - name: Put the old vhost back
+      ansible.builtin.copy:
+        src: "{{ vhost.backup_file }}"
+        dest: "{{ nginx_vhost }}"
+        remote_src: true
+        mode: "0644"
+      when: vhost.backup_file is defined
+
+    - name: Remove the new vhost where there was none
+      ansible.builtin.file:
+        path: "{{ nginx_vhost }}"
+        state: absent
+      when: vhost is changed and vhost.backup_file is not defined
+
+    - name: Say what nginx refused
+      ansible.builtin.fail:
+        msg: >-
+          nginx refused the new configuration and still serves the old one:
+          {{ ansible_failed_result.stderr | default(ansible_failed_result.msg, true) }}
+
+- name: Ensure the renewal timer is active
+  ansible.builtin.systemd:
+    name: certbot-renew.timer
+    state: started
+    enabled: true
+
+- name: Reload nginx now, so a later failure cannot leave the new vhost unused
+  ansible.builtin.meta: flush_handlers

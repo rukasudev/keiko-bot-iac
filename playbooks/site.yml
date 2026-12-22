@@ -1,0 +1,51 @@
+---
+- name: Check the vault before touching the VPS
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check the values site.yml needs
+      ansible.builtin.import_tasks: tasks/require.yml
+      tags: always
+      vars:
+        needed:
+          - vps_ip
+          - vps_name
+          - vps_user
+          - github_runner_dir
+          - prometheus_version
+          - node_exporter_version
+          - certbot_email
+          - metrics_basic_auth_user
+          - metrics_basic_auth_password
+          - metrics_basic_auth_salt
+
+- name: Converge the Keiko VPS
+  hosts: keiko
+  force_handlers: true
+  # One role alone: --tags nginx. The checks above and below always run.
+  pre_tasks:
+    - name: Look for a job on the Actions runner, which only runs deploys
+      ansible.builtin.command: pgrep -f bin/Runner.Worker
+      register: runner_job
+      changed_when: false
+      failed_when: runner_job.rc > 1
+      check_mode: false
+      tags: always
+
+    - name: Stop while release.yml is deploying
+      ansible.builtin.assert:
+        that: runner_job.rc == 1
+        quiet: true
+        fail_msg: >-
+          Nothing was changed: release.yml is deploying on this box now. Run site.yml again
+          when the deploy ends.
+      tags: always
+
+  roles:
+    - {role: base, tags: base}
+    - {role: docker, tags: docker}
+    - {role: nginx, tags: nginx}
+    - {role: monitoring, tags: monitoring}
+    - {role: teamspeak, tags: teamspeak}
+    - {role: github_runner, tags: github_runner}
+    - {role: keiko_bot, tags: keiko_bot}

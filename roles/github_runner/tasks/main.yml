@@ -1,0 +1,19 @@
+---
+- name: Check whether the runner is already configured
+  ansible.builtin.stat:
+    path: "{{ github_runner_dir }}/.runner"
+  register: runner_configured
+
+- name: Fail with instructions when the runner is not registered yet
+  ansible.builtin.fail:
+    msg: >-
+      The runner at {{ github_runner_dir }} is not registered. Registration needs a
+      one-time token from GitHub, so run docs/runbooks/register-runner.md by hand and
+      re-run this play.
+  when: not runner_configured.stat.exists
+
+- name: Ensure the runner service is running
+  ansible.builtin.systemd:
+    name: "{{ github_runner_service }}"
+    state: started
+    enabled: true
