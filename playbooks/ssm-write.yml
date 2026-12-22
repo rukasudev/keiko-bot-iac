@@ -1,0 +1,58 @@
+---
+# Creates in SSM the parameters the vault has a value for. One that is already there keeps
+# its value, unless its name is passed: -e ssm_replace=/keiko/loki/token
+# Uses your own AWS login (AWS_PROFILE), not the bot's key.
+- name: Create the missing parameters in SSM
+  hosts: localhost
+  gather_facts: false
+  vars:
+    names: "{{ ssm_values | default({}) | list }}"
+    replace: "{{ ssm_replace | split(',') | map('trim') | reject('eq', '') }}"
+    unknown: "{{ names | difference(ssm_parameters | map(attribute='name')) }}"
+    # A value built from another one, as the R2 endpoint is, still holds that one's "...".
+    blank: "{{ ssm_values | dict2items | selectattr('value', 'search', '^(None)?$|[.]{3}') | map(attribute='key') }}"
+  tasks:
+    - name: Check the names and values in the vault
+      ansible.builtin.assert:
+        that: item.wrong | length == 0
+        quiet: true
+        fail_msg: "Nothing was changed. {{ item.what }}: {{ item.wrong | join(', ') }}"
+      loop:
+        - what: ssm_values in the vault is empty; vault.yml.example shows how to fill it
+          wrong: "{{ [] if names else ['ssm_values'] }}"
+        - what: In ssm_values, but the bot reads no parameter with this name
+          wrong: "{{ unknown }}"
+        - what: In ssm_values without a value; fill it in or delete the line
+          wrong: "{{ blank if names else [] }}"
+        - what: In ssm_replace, but without a value in ssm_values
+          wrong: "{{ replace | difference(names) }}"
+      loop_control:
+        label: "{{ item.what }}"
+
+    - name: Create the parameter, or replace it when ssm_replace names it
+      community.aws.ssm_parameter:
+        region: "{{ aws_region }}"
+        name: "{{ item.name }}"
+        string_type: "{{ item.type }}"
+        value: "{{ ssm_values[item.name] }}"
+        overwrite_value: "{{ 'changed' if item.name in replace else 'never' }}"
+      loop: "{{ ssm_parameters | selectattr('name', 'in', names) }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: written
+
+    - name: Say what kept its value
+      ansible.builtin.debug:
+        msg: >-
+          Already in SSM and left as it was, even if the vault has another value:
+          {{ kept | join(', ') }}. To replace one, pass -e ssm_replace=<name>.
+      vars:
+        kept: >-
+          {{ written.results | rejectattr('changed') | map(attribute='item.name')
+             | difference(replace) }}
+      when: kept | length > 0
+
+    - name: Say when the bot reads the new values
+      ansible.builtin.debug:
+        msg: The bot reads its parameters when it starts. The next deploy or restart picks these up.
+      when: written is changed
