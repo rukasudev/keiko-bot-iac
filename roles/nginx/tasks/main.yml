@@ -13,6 +13,14 @@
     state: started
     enabled: true
 
+- name: Keep the access and error logs for {{ nginx_log_days }} days
+  ansible.builtin.template:
+    src: logrotate.j2
+    dest: /etc/logrotate.d/nginx
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Check whether the certificate already exists
   ansible.builtin.stat:
     path: /etc/letsencrypt/live/{{ api_domain }}/fullchain.pem

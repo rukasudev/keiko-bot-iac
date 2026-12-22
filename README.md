@@ -44,7 +44,7 @@ playbooks/grafana.yml                 the launch dashboard and alert rules of ke
 playbooks/dns.yml                     Cloudflare records
 roles/base                            packages, cron prunes, the cloud-init DNS fix
 roles/docker                          Docker Engine, compose plugin, log rotation
-roles/nginx                           the api.keikobot.com vhost and certbot
+roles/nginx                           the api.keikobot.com vhost, certbot and how long its logs stay
 roles/monitoring                      prometheus + node_exporter
 roles/teamspeak                       the TeamSpeak container
 roles/github_runner                   the self-hosted Actions runner service

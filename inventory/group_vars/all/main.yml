@@ -5,6 +5,7 @@ api_domain: api.keikobot.com
 # adding a second server block for the same server_name.
 nginx_vhost: /etc/nginx/conf.d/keikobot.com.conf
 nginx_metrics_htpasswd: /etc/nginx/keiko-metrics.htpasswd
+nginx_log_days: 180
 
 keiko_bot_api_port: 5000
 keiko_bot_metrics_port: 8000
