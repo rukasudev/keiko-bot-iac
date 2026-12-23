@@ -1,0 +1,15 @@
+---
+# The rescue of the playbooks that call an API. Those calls hide their output, since it
+# would show the token, so this says which one failed and what the API answered.
+- name: Say what failed
+  ansible.builtin.fail:
+    msg: "{{ failed.msg if failed.status is not defined else answered }}"
+  vars:
+    failed: >-
+      {{ ansible_failed_result.results | default([ansible_failed_result])
+         | selectattr('failed', 'defined') | selectattr('failed') | first }}
+    answered: >-
+      {{ ansible_failed_task.name }}: {{ failed.msg }}
+      {{ failed.json.errors | default(failed.json.message) | default('') }}
+      ({{ failed.url | default('no answer') }}).
+      What was done before this stays, and running the playbook again is safe.

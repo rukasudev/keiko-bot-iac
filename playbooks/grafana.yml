@@ -1,0 +1,147 @@
+---
+# Puts the launch dashboard and the alert rules of keiko-bot in the Grafana stack, in the
+# folder Keiko. Both are read from docs/grafana/ in keiko_bot_checkout. It deletes nothing.
+- name: Import the dashboard and the alert rules
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.uri:
+      headers:
+        Authorization: "Bearer {{ grafana_token }}"
+        # Without it Grafana locks what an API created, and only the API can change it.
+        X-Disable-Provenance: "true"
+      body_format: json
+  vars:
+    dashboard_file: "{{ keiko_bot_checkout }}/docs/grafana/keiko-launch.json"
+    rules_file: "{{ keiko_bot_checkout }}/docs/grafana/keiko-launch-alerts.json"
+    dashboard: >-
+      {{ lookup('ansible.builtin.file', dashboard_file)
+         | replace('${DS_PROMETHEUS}', grafana_prometheus_uid)
+         | replace('${DS_LOKI}', grafana_loki_uid)
+         | from_json | dict2items | rejectattr('key', 'in', ['__inputs', '__requires', 'id', 'version'])
+         | items2dict }}
+    group: >-
+      {{ (lookup('ansible.builtin.file', rules_file)
+         | replace('${KEIKO_PROMETHEUS_UID}', grafana_prometheus_uid)
+         | replace('${KEIKO_LOKI_UID}', grafana_loki_uid)
+         | from_json).groups | first }}
+    # Grafana adds fields of its own to a rule, so a rule is up to date when laying ours over
+    # the stored one changes nothing.
+    # Loops go over positions: an answer holds the request, and a loop would print its token.
+    answer: "{{ read.results[index] }}"
+    stored: "{{ answer.json }}"
+    rule: "{{ answer.item | combine({'folderUID': folder_uid, 'ruleGroup': group.name, 'orgID': 1}) }}"
+    queries: >-
+      {{ stored.data | default([]) | zip_longest(rule.data, fillvalue={})
+         | map('combine', recursive=true) }}
+    rule_is_new: "{{ answer.status == 404 }}"
+    rule_differs: "{{ rule_is_new or stored | combine(rule, {'data': queries}) != stored }}"
+  tasks:
+    - name: Check the vault
+      ansible.builtin.import_tasks: tasks/require.yml
+      vars:
+        needed: [grafana_token]
+
+    - name: Check the files of keiko-bot
+      ansible.builtin.assert:
+        that: item is file
+        quiet: true
+        fail_msg: >-
+          Nothing was changed. {{ item }} does not exist: point keiko_bot_checkout at a
+          checkout of keiko-bot that has docs/grafana/, v1.0.0 or later.
+      loop: ["{{ dashboard_file }}", "{{ rules_file }}"]
+
+    - name: Import the folder, the dashboard and the rules
+      block:
+        - name: List the data sources
+          ansible.builtin.uri:
+            url: "{{ grafana_url }}/api/datasources"
+          register: sources
+          check_mode: false
+          no_log: true
+
+        - name: Check the two data sources
+          ansible.builtin.assert:
+            that: item.uid in sources.json | selectattr('type', 'eq', item.type) | map(attribute='uid')
+            quiet: true
+            fail_msg: >-
+              Nothing was changed. Set grafana_{{ item.type }}_uid in main.yml to the one that
+              has Keiko's data: {{ sources.json | selectattr('type', 'eq', item.type)
+              | map(attribute='uid') | join(', ') or 'the stack has none' }}.
+          loop:
+            - {type: prometheus, uid: "{{ grafana_prometheus_uid }}"}
+            - {type: loki, uid: "{{ grafana_loki_uid }}"}
+          loop_control:
+            label: "{{ item.type }}"
+
+        - name: Create the folder
+          community.grafana.grafana_folder:
+            grafana_url: "{{ grafana_url }}"
+            grafana_api_key: "{{ grafana_token }}"
+            name: "{{ group.folder }}"
+          register: created
+
+        - name: Keep the uid of the folder, unknown in a dry run
+          ansible.builtin.set_fact:
+            folder_uid: "{{ created.folder.uid | default('new') }}"
+
+        - name: Read the dashboard
+          ansible.builtin.uri:
+            url: "{{ grafana_url }}/api/dashboards/uid/{{ dashboard.uid }}"
+            status_code: [200, 404]
+          register: current
+          check_mode: false
+          no_log: true
+
+        - name: Write the dashboard
+          ansible.builtin.uri:
+            url: "{{ grafana_url }}/api/dashboards/db"
+            method: POST
+            body:
+              dashboard: "{{ dashboard }}"
+              folderUid: "{{ folder_uid }}"
+              overwrite: true
+              message: keiko-bot-iac
+          when: >-
+            current.status == 404 or current.json.meta.folderUid != folder_uid
+            or current.json.dashboard | combine(dashboard) != current.json.dashboard
+          changed_when: true
+          no_log: true
+
+        - name: Read the alert rules
+          ansible.builtin.uri:
+            url: "{{ grafana_url }}/api/v1/provisioning/alert-rules/{{ item.uid }}"
+            status_code: [200, 404]
+          loop: "{{ group.rules }}"
+          loop_control:
+            label: "{{ item.title }}"
+          register: read
+          check_mode: false
+          no_log: true
+
+        - name: Say which rules change
+          ansible.builtin.debug:
+            msg: "{{ rule.title }}: {{ 'new' if rule_is_new else 'differs from the file' }}"
+          loop: "{{ range(read.results | length) | list }}"
+          loop_control:
+            loop_var: index
+            label: "{{ rule.uid }}"
+          when: rule_differs
+
+        - name: Write the alert rules
+          ansible.builtin.uri:
+            url: "{{ grafana_url }}/api/v1/provisioning/alert-rules{{ '' if rule_is_new else '/' ~ rule.uid }}"
+            method: "{{ 'POST' if rule_is_new else 'PUT' }}"
+            body: "{{ rule }}"
+            status_code: [200, 201]
+          loop: "{{ range(read.results | length) | list }}"
+          loop_control:
+            loop_var: index
+            label: "{{ rule.uid }}"
+          when: rule_differs
+          changed_when: true
+          no_log: true
+
+      rescue:
+        - name: Explain
+          ansible.builtin.import_tasks: tasks/api-failed.yml

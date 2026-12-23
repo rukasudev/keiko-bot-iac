@@ -1,0 +1,24 @@
+---
+# Writes the records of keikobot.com in the Cloudflare zone. The zone must exist there, and
+# it answers for the domain only after GoDaddy points at it: read docs/dns-migration.md first.
+- name: Write the DNS records in the Cloudflare zone
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check the vault
+      ansible.builtin.import_tasks: tasks/require.yml
+      vars:
+        needed: [vps_ip, cloudflare_api_token]
+
+    - name: Write the record
+      community.general.cloudflare_dns:
+        zone: "{{ cloudflare_zone }}"
+        record: "{{ item.name }}"
+        type: "{{ item.type }}"
+        value: "{{ item.value }}"
+        # An old address left beside the right one would get half of the visits.
+        solo: "{{ item.type == 'A' }}"
+        api_token: "{{ cloudflare_api_token }}"
+      loop: "{{ cloudflare_records }}"
+      loop_control:
+        label: "{{ item.name }} {{ item.type }}"

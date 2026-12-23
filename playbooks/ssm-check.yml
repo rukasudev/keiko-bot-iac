@@ -1,0 +1,56 @@
+---
+# Reads the names and types of the /keiko/ parameters, never a value, and changes nothing.
+# Uses your own AWS login (AWS_PROFILE), not the bot's key.
+- name: Compare the parameters in SSM with the ones the bot reads
+  hosts: localhost
+  gather_facts: false
+  vars:
+    in_ssm: "{{ described.stdout | from_json | items2dict(key_name='name', value_name='type') }}"
+    missing: "{{ ssm_parameters | rejectattr('name', 'in', in_ssm) }}"
+    missing_required: "{{ missing | selectattr('required') | map(attribute='name') }}"
+  tasks:
+    - name: List the names and types in SSM
+      ansible.builtin.command:
+        argv:
+          - aws
+          - ssm
+          - describe-parameters
+          - --region
+          - "{{ aws_region }}"
+          - --parameter-filters
+          - Key=Name,Option=BeginsWith,Values=/keiko/
+          - --query
+          - "Parameters[].{name: Name, type: Type}"
+          - --output
+          - json
+      register: described
+      changed_when: false
+      check_mode: false
+
+    - name: Say what is optional and missing
+      ansible.builtin.debug:
+        msg: "{{ item.name }} is not in SSM: the bot starts without {{ item.without }}"
+      loop: "{{ missing | rejectattr('required') }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Say what has another type than main.yml lists
+      ansible.builtin.debug:
+        msg: "{{ item.name }} is a {{ in_ssm[item.name] }}, main.yml lists it as {{ item.type }}"
+      loop: "{{ ssm_parameters | selectattr('name', 'in', in_ssm) }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: in_ssm[item.name] != item.type
+
+    - name: Say what the bot does not read
+      ansible.builtin.debug:
+        msg: "In SSM and read by nothing in v1: {{ unread | join(', ') }}"
+      vars:
+        unread: "{{ in_ssm | difference(ssm_parameters | map(attribute='name')) }}"
+      when: unread | length > 0
+
+    - name: Fail when the bot could not start
+      ansible.builtin.assert:
+        that: missing_required | length == 0
+        success_msg: Every parameter the bot needs to start is in SSM.
+        fail_msg: "The bot does not start without: {{ missing_required | join(', ') }}"

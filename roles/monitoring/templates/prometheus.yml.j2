@@ -1,0 +1,21 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: "keiko-bot"
+
+scrape_configs:
+  - job_name: "prometheus_metrics"
+    scrape_interval: 60s
+    static_configs:
+      - targets: ["localhost:{{ prometheus_port }}"]
+
+  - job_name: "node_exporter"
+    scrape_interval: 60s
+    static_configs:
+      - targets: ["localhost:{{ node_exporter_port }}"]
+
+  - job_name: "keiko_bot_metrics"
+    scrape_interval: 60s
+    static_configs:
+      - targets: ["localhost:{{ keiko_bot_metrics_port }}"]

@@ -1,0 +1,128 @@
+---
+# Creates the R2 buckets of the bot and sets how long each folder is kept. It never deletes
+# a bucket, an object or a rule it does not know. The tokens of the buckets are made by hand.
+- name: Create the R2 buckets
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.uri:
+      headers:
+        Authorization: "Bearer {{ cloudflare_api_token }}"
+      body_format: json
+  vars:
+    buckets_url: "{{ cloudflare_api_url }}/accounts/{{ cloudflare_account_id }}/r2/buckets"
+    new_buckets: "{{ found.results | selectattr('status', 'eq', 404) | map(attribute='item.name') }}"
+    # Every bucket is born with this rule, and writing the rules replaces them all.
+    abort_uploads:
+      id: Default Multipart Abort Rule
+      enabled: true
+      conditions: {prefix: ""}
+      abortMultipartUploadsTransition: {condition: {type: Age, maxAge: 604800}}
+    keiko_rules:
+      lifecycle:
+        - id: logs
+          enabled: true
+          conditions: {prefix: logs/}
+          deleteObjectsTransition: {condition: {type: Age, maxAge: "{{ r2_logs_days * 86400 }}"}}
+        - id: backups
+          enabled: true
+          conditions: {prefix: backups/}
+          deleteObjectsTransition: {condition: {type: Age, maxAge: "{{ r2_backups_days * 86400 }}"}}
+      lock:
+        - id: backups
+          enabled: true
+          prefix: backups/
+          condition: {type: Age, maxAgeSeconds: "{{ bucket.backups_locked_days * 86400 }}"}
+    # Loops go over positions: an answer holds the request, and a loop would print its token.
+    answer: "{{ read.results[index] }}"
+    bucket: "{{ answer.item.0 }}"
+    kind: "{{ answer.item.1 }}"
+    rules: "{{ answer.json.result.rules | default([]) }}"
+    others: "{{ rules | rejectattr('id', 'in', keiko_rules[kind] | map(attribute='id')) }}"
+    abort_only: >-
+      {{ others | selectattr('abortMultipartUploadsTransition', 'defined')
+         | rejectattr('deleteObjectsTransition', 'defined') }}
+    wanted: >-
+      {{ (abort_only or [abort_uploads]) + keiko_rules.lifecycle if kind == 'lifecycle'
+         else keiko_rules.lock if bucket.backups_locked_days else [] }}
+    rules_differ: "{{ rules | sort(attribute='id') != wanted | sort(attribute='id') }}"
+  tasks:
+    - name: Check the vault
+      ansible.builtin.import_tasks: tasks/require.yml
+      vars:
+        needed: [cloudflare_account_id, cloudflare_api_token]
+
+    - name: Create the buckets and set their rules
+      block:
+        - name: Look for the buckets
+          ansible.builtin.uri:
+            url: "{{ buckets_url }}/{{ item.name }}"
+            status_code: [200, 404]
+          loop: "{{ r2_buckets }}"
+          register: found
+          check_mode: false
+          no_log: true
+
+        - name: Read the rules
+          ansible.builtin.uri:
+            url: "{{ buckets_url }}/{{ item.0.name }}/{{ item.1 }}"
+            status_code: [200, 404]
+          loop: "{{ r2_buckets | product(['lifecycle', 'lock']) }}"
+          register: read
+          check_mode: false
+          no_log: true
+
+        - name: Stop at a rule this playbook would erase
+          ansible.builtin.assert:
+            that: others | difference(abort_only) | length == 0
+            quiet: true
+            fail_msg: >-
+              Nothing was changed. {{ bucket.name }} has {{ kind }} rules made elsewhere:
+              {{ others | difference(abort_only) | map(attribute='id') | join(', ') }}. Delete
+              them in the dashboard, or add them to r2.yml.
+          loop: "{{ range(read.results | length) | list }}"
+          loop_control:
+            loop_var: index
+            label: "{{ bucket.name }} {{ kind }}"
+
+        - name: Say which bucket is new
+          ansible.builtin.debug:
+            msg: "{{ item }} does not exist and is created now"
+          loop: "{{ new_buckets }}"
+
+        - name: Say which rules change
+          ansible.builtin.debug:
+            msg: "{{ bucket.name }} {{ kind }}: {{ rules | map(attribute='id') }} becomes {{ wanted | map(attribute='id') }}"
+          loop: "{{ range(read.results | length) | list }}"
+          loop_control:
+            loop_var: index
+            label: "{{ bucket.name }} {{ kind }}"
+          when: rules_differ
+
+        - name: Create the missing buckets
+          ansible.builtin.uri:
+            url: "{{ buckets_url }}"
+            method: POST
+            body:
+              name: "{{ item }}"
+          loop: "{{ new_buckets }}"
+          changed_when: true
+          no_log: true
+
+        - name: Write the rules that differ
+          ansible.builtin.uri:
+            url: "{{ buckets_url }}/{{ bucket.name }}/{{ kind }}"
+            method: PUT
+            body:
+              rules: "{{ wanted }}"
+          loop: "{{ range(read.results | length) | list }}"
+          loop_control:
+            loop_var: index
+            label: "{{ bucket.name }} {{ kind }}"
+          when: rules_differ
+          changed_when: true
+          no_log: true
+
+      rescue:
+        - name: Explain
+          ansible.builtin.import_tasks: tasks/api-failed.yml

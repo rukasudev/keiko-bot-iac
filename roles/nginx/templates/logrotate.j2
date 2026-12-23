@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+# Today's log and the days before make {{ nginx_log_days }}, the period the privacy policy
+# of keikobot.com gives. An empty day rotates too, so an old log never waits for traffic.
+/var/log/nginx/*.log {
+    daily
+    rotate {{ nginx_log_days | int - 1 }}
+    maxage {{ nginx_log_days | int - 1 }}
+    create 0640 nginx root
+    missingok
+    compress
+    delaycompress
+    sharedscripts
+    postrotate
+        /bin/kill -USR1 $(cat /run/nginx.pid 2>/dev/null) 2>/dev/null || true
+    endscript
+}

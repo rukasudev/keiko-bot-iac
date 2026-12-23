@@ -1,0 +1,12 @@
+---
+- name: Stop when the vault lacks a value this playbook needs
+  ansible.builtin.assert:
+    that: missing | length == 0
+    quiet: true
+    fail_msg: >-
+      Nothing was changed. Missing in inventory/group_vars/all/vault.yml:
+      {{ missing | join(', ') }}. vault.yml.example says what each one is.
+  vars:
+    missing: >-
+      {{ needed | zip(query('ansible.builtin.vars', *needed, default=''))
+         | selectattr(1, 'in', ['', '...']) | map(attribute=0) }}

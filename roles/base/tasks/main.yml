@@ -1,0 +1,64 @@
+---
+- name: Install baseline packages
+  ansible.builtin.dnf:
+    name:
+      - bind-utils
+      - chrony
+      - cronie
+      - curl
+      - git
+      - tar
+      - vim
+    state: present
+
+- name: Ensure chronyd is running
+  ansible.builtin.systemd:
+    name: chronyd
+    state: started
+    enabled: true
+
+- name: Read the DNS search domain cloud-init gave the connection
+  ansible.builtin.command:
+    cmd: nmcli -g ipv4.dns-search,ipv6.dns-search con show "cloud-init eth0"
+  register: dns_search
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Drop the cloud-init dns-search=localhost that breaks container name resolution
+  ansible.builtin.command:
+    cmd: nmcli con mod "cloud-init eth0" ipv4.dns-search "" ipv6.dns-search ""
+  when: "'localhost' in dns_search.stdout"
+  changed_when: true
+
+- name: Assert resolv.conf has no localhost search domain
+  ansible.builtin.lineinfile:
+    path: /etc/resolv.conf
+    regexp: '^search .*localhost'
+    state: absent
+  register: resolv_search
+
+- name: Reapply network configuration when the search domain changed
+  ansible.builtin.command:
+    cmd: nmcli dev reapply eth0
+  when: resolv_search.changed
+  changed_when: true
+
+- name: Schedule the docker image prune
+  ansible.builtin.cron:
+    name: docker-image-prune
+    cron_file: docker-image-prune
+    user: root
+    minute: "28"
+    hour: "0"
+    job: 'docker image prune -af --filter "until=24h" > /dev/null 2>&1'
+
+- name: Schedule the docker builder prune
+  ansible.builtin.cron:
+    name: docker-builder-prune
+    cron_file: docker-builder-prune
+    user: root
+    minute: "24"
+    hour: "0"
+    weekday: "3"
+    job: "docker builder prune -f > /dev/null 2>&1"

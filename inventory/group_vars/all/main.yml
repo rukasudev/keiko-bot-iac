@@ -1,0 +1,102 @@
+---
+api_domain: api.keikobot.com
+
+# The name the file already has on the box, so the play updates that vhost instead of
+# adding a second server block for the same server_name.
+nginx_vhost: /etc/nginx/conf.d/keikobot.com.conf
+nginx_metrics_htpasswd: /etc/nginx/keiko-metrics.htpasswd
+nginx_log_days: 180
+
+keiko_bot_api_port: 5000
+keiko_bot_metrics_port: 8000
+# Set by release.yml in keiko-bot; here only to check the container against them.
+keiko_bot_logs_dir: /opt/keiko/logs
+keiko_bot_memory_limit: 1536m
+keiko_bot_stop_seconds: 30
+
+teamspeak_stack_dir: /opt/teamspeak
+teamspeak_voice_port: 9987
+teamspeak_filetransfer_port: 30033
+teamspeak_query_port: 10080
+
+prometheus_port: 9090
+prometheus_listen_address: "127.0.0.1"
+prometheus_config_dir: /etc/prometheus
+prometheus_data_dir: /var/lib/prometheus
+
+node_exporter_port: 9100
+node_exporter_listen_address: "127.0.0.1"
+
+github_runner_service: "actions.runner.rukasudev-keiko-bot.{{ vps_name }}.service"
+
+docker_log_max_size: "10m"
+docker_log_max_file: "3"
+
+aws_region: sa-east-1
+
+# Every parameter the bot reads (app/config.py and app/integrations/http.py in keiko-bot).
+# It does not start without a required one; `without` says what an optional one turns off.
+ssm_parameters:
+  - {name: /keiko/discord/application_id, type: String, required: true}
+  - {name: /keiko/discord/run_local_webhook_api, type: String, required: true}
+  - {name: /keiko/discord/bot_token, type: SecureString, required: true}
+  - {name: /keiko/webhook/url, type: String, required: true}
+  - {name: /keiko/api/invite_url, type: String, required: true}
+  - {name: /keiko/api/support_url, type: String, required: true}
+  - {name: /keiko/mongo/url, type: SecureString, required: true}
+  - {name: /keiko/redis/url, type: SecureString, required: true}
+  - {name: /keiko/twitch/client_id, type: SecureString, required: true}
+  - {name: /keiko/twitch/secret, type: SecureString, required: true}
+  - {name: /keiko/twitch/hmac_secret, type: SecureString, required: true}
+  - {name: /keiko/youtube/api_key, type: SecureString, required: true}
+  - {name: /keiko/notion/token, type: SecureString, required: true}
+  - {name: /keiko/detect_language/api_key, type: SecureString, required: true}
+  - {name: /keiko/reminder/application_id, type: SecureString, required: true}
+  - {name: /keiko/reminder/auth_password, type: SecureString, required: true}
+  - {name: /keiko/reminder/api_key, type: SecureString, required: true}
+  - {name: /keiko/youtube/hub_secret, type: SecureString, required: false, without: YouTube notices}
+  - {name: /keiko/kick/client_id, type: SecureString, required: false, without: Kick}
+  - {name: /keiko/kick/client_secret, type: SecureString, required: false, without: Kick}
+  - {name: /keiko/heartbeat/url, type: SecureString, required: false, without: the heartbeat monitor}
+  - {name: /keiko/backup/age_public_key, type: String, required: false, without: the backup}
+  - {name: /keiko/loki/url, type: String, required: false, without: logs in Grafana}
+  - {name: /keiko/loki/user, type: String, required: false, without: logs in Grafana}
+  - {name: /keiko/loki/token, type: SecureString, required: false, without: logs in Grafana}
+  - {name: /keiko/r2/endpoint, type: String, required: false, without: files in R2}
+  - {name: /keiko/r2/bucket, type: String, required: false, without: files in R2}
+  - {name: /keiko/r2/access_key_id, type: SecureString, required: false, without: files in R2}
+  - {name: /keiko/r2/secret_access_key, type: SecureString, required: false, without: files in R2}
+  - {name: /keiko/rooms/url, type: String, required: false, without: the rooms of /tela}
+  - {name: /keiko/rooms/secret, type: SecureString, required: false, without: the rooms of /tela}
+
+# The names ssm-write.yml may replace, separated by commas. Pass it with -e; keep it empty here.
+ssm_replace: ""
+
+cloudflare_api_url: https://api.cloudflare.com/client/v4
+
+# logs/ and backups/ are deleted after these days; events/ is kept. A locked backup can be
+# neither deleted nor overwritten, so its days stay below the ones it is kept.
+r2_logs_days: 90
+r2_backups_days: 31
+r2_buckets:
+  - {name: keiko-dev, backups_locked_days: 0}
+  - {name: keiko-prod, backups_locked_days: 30}
+
+# dashboard.keikobot.com points at this stack. The uid of a data source is the end of its
+# address in Connections > Data sources; grafana.yml lists them when one is missing here.
+grafana_url: https://keikobot.grafana.net
+grafana_prometheus_uid: ""
+grafana_loki_uid: ""
+# A checkout of keiko-bot at the version in production: grafana.yml reads docs/grafana/ there.
+keiko_bot_checkout: "{{ playbook_dir }}/../../keiko-bot"
+
+# Everything the public DNS answered for keikobot.com on 2026-12-22, except GoDaddy's own
+# _domainconnect. tela.keikobot.com is not here: wrangler creates it with the Worker's
+# custom domain. A TXT value goes with its quotes, as Cloudflare stores it.
+cloudflare_zone: keikobot.com
+cloudflare_records:
+  - {name: "@", type: A, value: 76.76.21.21}
+  - {name: www, type: CNAME, value: cname.vercel-dns.com}
+  - {name: api, type: A, value: "{{ vps_ip }}"}
+  - {name: dashboard, type: CNAME, value: keikobot.grafana.net}
+  - {name: "@", type: TXT, value: '"google-site-verification=zYGAeVb8v9urxN3KzeKqTo-WJIhchJf_XXeAcz-SNy0"'}

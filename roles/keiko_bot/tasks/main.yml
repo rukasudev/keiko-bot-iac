@@ -1,0 +1,80 @@
+---
+# release.yml of keiko-bot creates, replaces and rolls back the container. This role
+# prepares the box for it and says whether the container is the one it creates.
+
+- name: Create the folder the deploy mounts for the hourly logs
+  ansible.builtin.file:
+    path: "{{ keiko_bot_logs_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Read the bot container
+  community.docker.docker_container_info:
+    name: keiko-bot
+  register: bot
+  # The answer holds the container's environment.
+  no_log: true
+
+- name: Say that no release has been deployed yet
+  ansible.builtin.debug:
+    msg: There is no keiko-bot container. Publish a release of keiko-bot to create it.
+  when: not bot.exists
+
+- name: End here without a container to check
+  ansible.builtin.meta: end_role
+  when: not bot.exists
+
+- name: Check that the bot is running
+  ansible.builtin.assert:
+    that: bot.container.State.Status == 'running'
+    quiet: true
+    fail_msg: >-
+      keiko-bot is {{ bot.container.State.Status }} and nothing here starts it. On the VPS,
+      `docker logs keiko-bot` says why it stopped and `docker start keiko-bot` starts it.
+
+- name: Say that the bot is from before v1.0.0
+  ansible.builtin.debug:
+    msg: >-
+      keiko-bot runs {{ bot.container.Config.Image }}, from before v1.0.0, so how it was
+      created is not checked. Deploying v1.0.0 replaces it.
+  when: not bot_version
+
+- name: End here with a container older than the checks
+  ansible.builtin.meta: end_role
+  when: not bot_version
+
+- name: Compare the container with the one release.yml creates
+  ansible.builtin.assert:
+    that: item.found == item.expected
+    quiet: true
+    fail_msg: >-
+      {{ item.what }}: found {{ item.found }}, release.yml sets {{ item.expected }}. Nothing
+      was changed: deploy the version again with "Run workflow", or, if release.yml changed,
+      update keiko_bot_* in main.yml.
+  loop:
+    - what: version
+      found: "{{ bot_version }}"
+      expected: "APP_VERSION={{ bot.container.Config.Image | split(':') | last }}"
+    - what: ports
+      found: "{{ bot_host.PortBindings | sort }}"
+      expected: [5000/tcp, 8000/tcp]
+    - what: addresses the ports are open on
+      found: "{{ bot_host.PortBindings.values() | flatten | map(attribute='HostIp') | unique }}"
+      expected: [127.0.0.1]
+    - what: memory limit
+      found: "{{ bot_host.Memory }}"
+      expected: "{{ keiko_bot_memory_limit | human_to_bytes }}"
+    - what: memory and swap limit
+      found: "{{ bot_host.MemorySwap }}"
+      expected: "{{ keiko_bot_memory_limit | human_to_bytes }}"
+    - what: seconds to stop
+      found: "{{ bot.container.Config.StopTimeout | default('unset') }}"
+      expected: "{{ keiko_bot_stop_seconds }}"
+    - what: restart policy
+      found: "{{ bot_host.RestartPolicy.Name }}"
+      expected: unless-stopped
+    - what: folders
+      found: "{{ bot_host.Binds }}"
+      expected: ["{{ keiko_bot_logs_dir }}:/app/logs"]
+  loop_control:
+    label: "{{ item.what }}"
